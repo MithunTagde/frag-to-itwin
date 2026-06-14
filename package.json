@@ -1,0 +1,31 @@
+{
+	"name": "frag-to-itwin",
+	"version": "1.0.0",
+	"private": true,
+	"scripts": {
+		"start": "ts-node src/index.ts",
+		"viewer": "npm --prefix desktop-viewer run start:snapshot"
+	},
+	"dependencies": {
+		"@itwin/core-backend": "^5.9.1",
+		"@itwin/core-bentley": "^5.9.1",
+		"@itwin/core-common": "^5.9.1",
+		"@itwin/core-geometry": "^5.9.1",
+		"@itwin/core-frontend": "^5.9.1",
+		"@itwin/core-react": "^5.29.0",
+		"@itwin/ecschema-rpcinterface-common": "^5.9.1",
+		"@itwin/presentation-common": "^5.9.1",
+		"@itwin/presentation-frontend": "^5.9.1",
+		"@itwin/web-viewer-react": "^5.0.1",
+		"@thatopen/fragments": "^3.4.5",
+		"react": "^18.3.1",
+		"react-dom": "^18.3.1",
+		"react-redux": "^9.2.0",
+		"redux": "^5.0.1",
+		"ts-node": "^10.9.2",
+		"typescript": "^6.0.3"
+	},
+	"devDependencies": {
+		"@types/node": "^25.6.0"
+	}
+}
