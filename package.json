@@ -4,6 +4,7 @@
 	"private": true,
 	"scripts": {
 		"start": "ts-node src/index.ts",
+		"verify": "ts-node scripts/verify.ts",
 		"viewer": "npm --prefix desktop-viewer run start:snapshot"
 	},
 	"dependencies": {

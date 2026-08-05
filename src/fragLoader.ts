@@ -21,6 +21,10 @@ export interface FragMesh {
   indices: Uint32Array;
   transform?: number[];
   sampleId?: number;
+  // FRAG category (e.g. IFCWALL) -> drives the dynamic EC class of the element.
+  category?: string;
+  // Stable source identifier (GUID or localId) -> stored for provenance.
+  sourceId?: string;
   material?: {
     r: number;
     g: number;
@@ -49,8 +53,16 @@ export async function loadFrag(filePath: string): Promise<FragMesh[]> {
   const itemIds = model.getItemsWithGeometry();
   const meshGroups = model.getItemsGeometry(itemIds);
 
-  for (const group of meshGroups) {
-    for (const mesh of group) {
+  // Per-item category (for dynamic EC class) and GUID (for provenance).
+  const categoryByItem = buildCategoryMap(model);
+  const guids = model.getGuidsByLocalIds(itemIds);
+
+  for (let g = 0; g < meshGroups.length; g++) {
+    const localId = itemIds[g];
+    const category = categoryByItem.get(localId);
+    const sourceId = guids[g] ?? String(localId);
+
+    for (const mesh of meshGroups[g]) {
       if (!mesh.positions || !mesh.indices) continue;
 
       const sampleId = mesh.sampleId;
@@ -68,6 +80,8 @@ export async function loadFrag(filePath: string): Promise<FragMesh[]> {
           ? Array.from(mesh.transform.elements)
           : undefined,
         sampleId,
+        category,
+        sourceId,
         material: material
           ? {
               r: material.r,
@@ -84,4 +98,30 @@ export async function loadFrag(filePath: string): Promise<FragMesh[]> {
   console.log(`Loaded ${meshes.length} meshes from FRAG`);
 
   return meshes;
+}
+
+/**
+ * Build a localId -> category-name map by matching every model category exactly.
+ */
+function buildCategoryMap(
+  model: OBC.SingleThreadedFragmentsModel
+): Map<number, string> {
+  const map = new Map<number, string>();
+  const categories = model.getCategories();
+  if (categories.length === 0) return map;
+
+  const patterns = categories.map((name) => new RegExp(`^${escapeRegExp(name)}$`));
+  const itemsByCategory = model.getItemsOfCategories(patterns);
+
+  for (const [category, localIds] of Object.entries(itemsByCategory)) {
+    for (const localId of localIds) {
+      map.set(localId, category);
+    }
+  }
+
+  return map;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

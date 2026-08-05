@@ -12,7 +12,6 @@ import {
   IModelHost,
   SnapshotDb,
   PhysicalModel,
-  GenericSchema,
   SpatialCategory,
 } from "@itwin/core-backend";
 
@@ -38,6 +37,8 @@ export class FragToITwinConnector {
   private iModel!: SnapshotDb;
   private categoryId: string = "";
   private readonly sourceUpAxis = (process.env.FRAG_UP_AXIS ?? "Y").toUpperCase();
+  // FRAG category name -> sanitized dynamic EC class name (FragDynamic:<name>).
+  private readonly classNameByCategory = new Map<string, string>();
 
   /**
    * Initialize iTwin backend + create empty iModel
@@ -46,9 +47,6 @@ export class FragToITwinConnector {
     await IModelHost.startup({
       profileName: `frag-to-itwin-${process.pid}`,
     });
-
-    // Register Generic schema so Generic:PhysicalObject is available
-    GenericSchema.registerSchema();
 
     const absoluteOutputPath = path.isAbsolute(outputPath)
       ? outputPath
@@ -64,6 +62,70 @@ export class FragToITwinConnector {
 
     // Create default category
     this.categoryId = this.createDefaultCategory();
+  }
+
+  /**
+   * Author a dynamic ECSchema (one typed class per FRAG category) plus a
+   * provenance aspect, and import it into the iModel.
+   */
+  async importDynamicSchema(categories: string[]) {
+    const classNames = new Set<string>();
+
+    for (const category of categories) {
+      const className = this.toClassName(category);
+      this.classNameByCategory.set(category, className);
+      classNames.add(className);
+    }
+
+    if (classNames.size === 0) {
+      classNames.add("FragObject");
+    }
+
+    const schemaXml = this.buildDynamicSchemaXml([...classNames]);
+    await this.iModel.importSchemaStrings([schemaXml]);
+    this.iModel.saveChanges();
+
+    console.log(`Imported dynamic schema 'FragDynamic' with ${classNames.size} class(es)`);
+  }
+
+  /**
+   * Convert a FRAG category into a valid EC class name.
+   */
+  private toClassName(category: string | undefined): string {
+    const raw = (category ?? "FragObject").replace(/[^A-Za-z0-9_]/g, "_");
+    const safe = /^[A-Za-z_]/.test(raw) ? raw : `C_${raw}`;
+    return safe.length > 0 ? safe : "FragObject";
+  }
+
+  /**
+   * Build the dynamic ECSchema XML: typed PhysicalElement subclasses plus a
+   * unique ElementAspect carrying source metadata.
+   */
+  private buildDynamicSchemaXml(classNames: string[]): string {
+    const entityClasses = classNames
+      .map(
+        (name) => `
+  <ECEntityClass typeName="${name}">
+    <BaseClass>bis:PhysicalElement</BaseClass>
+  </ECEntityClass>`
+      )
+      .join("");
+
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<ECSchema schemaName="FragDynamic" alias="fd" version="01.00.00" xmlns="http://www.bentley.com/schemas/Bentley.ECXML.3.2">
+  <ECSchemaReference name="BisCore" version="01.00.00" alias="bis"/>
+  <ECSchemaReference name="CoreCustomAttributes" version="01.00.04" alias="CoreCA"/>
+  <ECCustomAttributes>
+    <DynamicSchema xmlns="CoreCustomAttributes.01.00.04"/>
+  </ECCustomAttributes>${entityClasses}
+  <ECEntityClass typeName="FragSourceAspect">
+    <BaseClass>bis:ElementUniqueAspect</BaseClass>
+    <ECProperty propertyName="Category" typeName="string"/>
+    <ECProperty propertyName="SampleId" typeName="int"/>
+    <ECProperty propertyName="SourceId" typeName="string"/>
+    <ECProperty propertyName="MaterialName" typeName="string"/>
+  </ECEntityClass>
+</ECSchema>`;
   }
 
   /**
@@ -149,9 +211,10 @@ export class FragToITwinConnector {
 
       geomBuilder.appendGeometry(polyface);
 
-      // Build element using the concrete Generic:PhysicalObject class
+      // Element class comes from the dynamic schema, keyed by FRAG category.
+      const className = this.classNameByCategory.get(mesh.category ?? "") ?? "FragObject";
       const elementProps: any = {
-        classFullName: "Generic:PhysicalObject",
+        classFullName: `FragDynamic:${className}`,
         model: modelId,
         code: Code.createEmpty(),
         category: this.categoryId,
@@ -159,7 +222,20 @@ export class FragToITwinConnector {
       };
 
       // Insert element
-      this.iModel.elements.insertElement(elementProps);
+      const elementId = this.iModel.elements.insertElement(elementProps);
+
+      // Attach source metadata/provenance as a BIS ElementAspect.
+      const materialName = mesh.material
+        ? `rgba(${mesh.material.r},${mesh.material.g},${mesh.material.b},${mesh.material.a})`
+        : "";
+      this.iModel.elements.insertAspect({
+        classFullName: "FragDynamic:FragSourceAspect",
+        element: { id: elementId },
+        category: mesh.category ?? "",
+        sampleId: mesh.sampleId ?? -1,
+        sourceId: mesh.sourceId ?? "",
+        materialName,
+      } as any);
     } catch (err) {
       // Log but don't fail - mesh insertion is best-effort in this POC
       console.log(`Mesh insertion note: ${(err as any).message || err}`);

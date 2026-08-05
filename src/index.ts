@@ -111,6 +111,11 @@ async function main() {
   const connector = new FragToITwinConnector();
   try {
     await connector.initialize(resolvedOutputPath);
+
+    // Author + import a dynamic ECSchema from the FRAG categories present.
+    const categories = [...new Set(meshes.map((mesh) => mesh.category ?? "FragObject"))];
+    await connector.importDynamicSchema(categories);
+
     const modelId = connector.createPhysicalModel();
 
     for (const mesh of meshes) {
